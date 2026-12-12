@@ -51,6 +51,9 @@ object BshRepository {
             .mapNotNull(BshEvent::parse).sortedByDescending { it.epoch }.toList()
 
         val now = System.currentTimeMillis() / 1000
+        // A diagnostic report writes a fresh snapshot even with no watchdog, so
+        // ask for the process itself instead of inferring it from the age.
+        val watchdogRunning = RootBridge.serviceRunning()
         val error = when {
             status == null && parseError != null -> parseError
             status == null -> "Module detected and enabled, but its boot API has not published a snapshot yet. Reboot once after installation; the service should then publish automatically."
@@ -58,8 +61,8 @@ object BshRepository {
             status.schema !in 1..3 -> "Unsupported manager API schema: " + status.schema
             // The watchdog's sleep pauses during deep sleep, so an old snapshot
             // alone does not mean the service died.
-            status.isStale(now) && RootBridge.serviceRunning() -> "The last watchdog snapshot is old. This is normal just after the phone wakes; if it stays, reboot to restart the service."
-            status.isStale(now) -> "The watchdog is not running. Values below are its last snapshot; reboot to restart the service."
+            !watchdogRunning -> "The watchdog is not running, so nothing is being monitored or recovered. Values below are the last snapshot; reboot to restart the service."
+            status.isStale(now) -> "The last watchdog snapshot is old. This is normal just after the phone wakes; if it stays, reboot to restart the service."
             else -> null
         }
 

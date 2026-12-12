@@ -332,10 +332,19 @@ load_user_config "$cfg"
 
 # Support bundles carry no hardware addresses, device names or identifiers.
 report="$tmp/report.txt"
-printf '%s\n' '  name: Alex Phone' 'address: AA:BB:CC:DD:EE:FF' 'peer XX:XX:XX:XX:D0:C0' 'ssid=HomeNet' > "$report"
+printf '%s\n' '  name: Alex Phone' 'address: AA:BB:CC:DD:EE:FF' 'peer XX:XX:XX:XX:D0:C0' 'ssid=HomeNet' \
+  'shim::record 1 XX:XX:XX:XX:7A:1C BR_EDR cod:1-2-3 SecureConn:F name:Sam Buds' > "$report"
 sanitize_report_file "$report"
-! grep -Eq 'Alex|AA:BB|D0:C0|HomeNet|\\1' "$report"
+! grep -Eq 'Alex|Sam Buds|AA:BB|D0:C0|HomeNet|\\1' "$report"
 grep -q '^ssid=\[REDACTED\]$' "$report"
+
+# The service starts before /sdcard exists. A failed redirection on a special
+# built-in such as ':' kills Android's shells, so none may remain in the module.
+! grep -rnE '(^|[ |&;{]): >' "$MODDIR"
+MODDIR_UNDER_TEST="$MODDIR" sh -c 'CONFIG_DIR=/nonexistent-bsh; STATE_DIR="$1"; . "$MODDIR_UNDER_TEST/scripts/telemetry.sh"; telemetry_init; echo survived' sh "$tmp/state" 2>/dev/null | grep -qx survived
+[ "$(grep -n '^wait_until_boot_complete$' "$MODDIR/service.sh" | cut -d: -f1)" -lt "$(grep -n '^wait_until_storage_ready$' "$MODDIR/service.sh" | cut -d: -f1)" ]
+[ "$(grep -n '^wait_until_storage_ready$' "$MODDIR/service.sh" | cut -d: -f1)" -lt "$(grep -n '^ensure_files$' "$MODDIR/service.sh" | cut -d: -f1)" ]
+wait_until_storage_ready "$tmp"
 
 # Exercise the modern top-level installer with a temporary Pixel payload.
 install_root="$tmp/install-module"

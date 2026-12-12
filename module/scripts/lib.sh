@@ -41,7 +41,7 @@ log_rotate_enforce() {
       [ -f "$src" ] && mv "$src" "$dst" 2>/dev/null
       i=$((i-1))
     done
-    : > "$LOG"
+    true > "$LOG"
   fi
 }
 
@@ -54,7 +54,7 @@ log_storage_guard() {
   [ "$total" -le "$max_kb" ] && return 0
   # Keep the newest small active log and remove old rotated/exported log files first.
   find "$dir" -type f ! -name 'bt-stability.log' -delete 2>/dev/null
-  : > "$LOG" 2>/dev/null
+  true > "$LOG" 2>/dev/null
   echo "$(date '+%F %T')  Log storage guard trimmed logs after exceeding ${LOG_MAX_TOTAL_MB:-10}MB" >> "$LOG"
 }
 
@@ -117,7 +117,7 @@ _numeric_override_in_range() {
 load_user_config() {
   cfg="$1"; [ -f "$cfg" ] || return 0
   safe="$STATE_DIR/user-config.safe"
-  : > "$safe" || return 1
+  true > "$safe" || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     # Files edited on a PC often carry CRLF endings or trailing spaces.
     line=$(printf '%s' "$line" | tr -d '\r' | sed 's/[[:space:]]*$//')
@@ -293,9 +293,15 @@ health_bad_state() {
   [ "$(bt_dump | bt_adapter_state_from_dump)" = off ]
 }
 
+# boot_completed arrives before /sdcard is mounted and unlocked. Nothing under
+# shared storage is usable until its Android directory appears.
+wait_until_storage_ready() {
+  until [ -d "${1:-/sdcard/Android}" ]; do sleep 5; done
+}
+
 # Keep support exports free of hardware addresses, device names and identifiers.
 sanitize_report_file() {
-  sed -i -E 's/([0-9A-Fa-fXx]{2}:){5}[0-9A-Fa-f]{2}/[REDACTED-MAC]/g; s/(android_id|serial|ssid|bssid)([=: ])[^ ,"]+/\1\2[REDACTED]/Ig; s/^([[:space:]]*name:[[:space:]]*).+/\1[REDACTED]/I' "$1" 2>/dev/null || true
+  sed -i -E 's/([0-9A-Fa-fXx]{2}:){5}[0-9A-Fa-f]{2}/[REDACTED-MAC]/g; s/(android_id|serial|ssid|bssid)([=: ])[^ ,"]+/\1\2[REDACTED]/Ig; s/(^|[[:space:]])((remote_)?name:[[:space:]]*).+/\1\2[REDACTED]/I' "$1" 2>/dev/null || true
 }
 
 sdk_int() { getprop ro.build.version.sdk 2>/dev/null; }

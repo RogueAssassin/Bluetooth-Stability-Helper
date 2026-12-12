@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.12.1
+- Fixed: the watchdog exited during boot, so nothing was monitored or recovered after a reboot. It starts before `/sdcard` is available, and a failed `: >` redirection there ends Android's shell. The redirections are now non-fatal and the service waits for storage before using it.
+- Companion app: warns whenever the watchdog process is not running, including after a diagnostic report has written a fresh snapshot.
+- Fixed: support bundles still contained paired-device names, because `dumpsys bluetooth_manager` lists them as `name:` part-way along the device record line and only line-leading `name:` fields were redacted.
+
 ## v1.12.0
 - Fixed: a powered-off adapter could be reported as healthy, because connection history lines such as `State:Disconnected` were matched as adapter state. Only the `enabled`/`state` header lines of `dumpsys bluetooth_manager` are read now.
 - Fixed: diagnostics and `verify.sh` did not have the Bluetooth probes (they lived in `service.sh`), so generating a report overwrote the manager status with wrong health and Bluetooth values. Both also publish status only after the device profile and user overrides are applied.
