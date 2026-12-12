@@ -448,7 +448,9 @@ restart_bt_stack() {
   set_recovery_state "RECOVERING"
   log "Bluetooth adapter confirmed-fault refresh recovery: reason=$reason"
   pixel_connectivity_snapshot
-  if ! svc bluetooth disable >/dev/null 2>&1; then
+  # Full path: Magisk and KernelSU run this in BusyBox's shell, where a bare
+  # "svc" is BusyBox's service supervisor and never reaches Bluetooth.
+  if ! /system/bin/svc bluetooth disable >/dev/null 2>&1; then
     log "Recovery error: Bluetooth disable command failed"
     record_restart "$reason" "disable_failed"
     set_recovery_state "DEGRADED"
@@ -456,7 +458,7 @@ restart_bt_stack() {
   fi
 
   sleep 4
-  if ! svc bluetooth enable >/dev/null 2>&1; then
+  if ! /system/bin/svc bluetooth enable >/dev/null 2>&1; then
     log "Recovery error: Bluetooth enable command failed"
     record_restart "$reason" "enable_failed"
     set_recovery_state "DEGRADED"
