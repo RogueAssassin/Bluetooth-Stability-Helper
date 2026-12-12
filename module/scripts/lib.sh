@@ -192,7 +192,9 @@ fresh_log_fault() {
     android16-observer|android17-observer) ;;
     *) echo "$observer" > "$STATE_DIR/last-fault-type" ;;
   esac
-  command -v record_event >/dev/null 2>&1 && record_event "fault" "warning" "$observer" "Fresh fault evidence accepted" "" ""
+  # The event history survives reboots, unlike logcat and the boot-cleaned logs,
+  # so keep the line that matched to tell a real fault from a false match.
+  command -v record_event >/dev/null 2>&1 && record_event "fault" "warning" "$observer" "Matched: $(printf '%s\n' "$match" | sanitize_log_line)" "" ""
   return 0
 }
 
@@ -316,8 +318,16 @@ wait_until_storage_ready() {
 }
 
 # Keep support exports free of hardware addresses, device names and identifiers.
+SANITIZE_SED='s/([0-9A-Fa-fXx]{2}:){5}[0-9A-Fa-f]{2}/[REDACTED-MAC]/g; s/(android_id|serial|ssid|bssid)([=: ])[^ ,"]+/\1\2[REDACTED]/Ig; s/(^|[[:space:]])((remote_)?name:[[:space:]]*).+/\1\2[REDACTED]/I'
 sanitize_report_file() {
-  sed -i -E 's/([0-9A-Fa-fXx]{2}:){5}[0-9A-Fa-f]{2}/[REDACTED-MAC]/g; s/(android_id|serial|ssid|bssid)([=: ])[^ ,"]+/\1\2[REDACTED]/Ig; s/(^|[[:space:]])((remote_)?name:[[:space:]]*).+/\1\2[REDACTED]/I' "$1" 2>/dev/null || true
+  sed -i -E "$SANITIZE_SED" "$1" 2>/dev/null || true
+}
+
+# One logcat line for the event history: no time or process prefix, the report
+# redactions plus name=, e-mail and coordinate values, and a bounded length.
+# Redact before cutting so a truncated address cannot slip through.
+sanitize_log_line() {
+  sed -E "s/^[[:space:]]*[0-9]+\.[0-9]+([[:space:]]+[0-9]+){2}[[:space:]]+//; $SANITIZE_SED; s/(name[[:space:]]*=[[:space:]]*).+/\1[REDACTED]/I; s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[REDACTED-EMAIL]/g; s/-?[0-9]{1,3}\.[0-9]{4,}/[REDACTED-COORD]/g" | cut -c1-200
 }
 
 sdk_int() { getprop ro.build.version.sdk 2>/dev/null; }
