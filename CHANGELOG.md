@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.12.0
 - Fixed: a powered-off adapter could be reported as healthy, because connection history lines such as `State:Disconnected` were matched as adapter state. Only the `enabled`/`state` header lines of `dumpsys bluetooth_manager` are read now.
 - Fixed: diagnostics and `verify.sh` did not have the Bluetooth probes (they lived in `service.sh`), so generating a report overwrote the manager status with wrong health and Bluetooth values. Both also publish status only after the device profile and user overrides are applied.
 - Health score components now add up to the score (the recent-stall component is 30, as already deducted) and are included in the manager status as `health_components` (additive; schema remains 3).
