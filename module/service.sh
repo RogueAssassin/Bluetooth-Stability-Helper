@@ -265,7 +265,7 @@ pixel_connectivity_snapshot() {
     echo
     echo "--- thermalservice summary ---"; dumpsys thermalservice 2>/dev/null | head -120
     echo
-    echo "--- recent bt/log patterns ---"; logcat -d -t ${LOGCAT_CAPTURE_WINDOW_SECONDS:-180} 2>/dev/null | grep -iE 'bluetooth|bt_stack|gatt|hci|l2cap|companion|cdm|bond|encryption|nearby|permission|rpa|privacy|niantic|pokemod|vpgp|location|fused|lmkd|audio focus' | tail -n ${LOGCAT_CAPTURE_LINES:-80}
+    echo "--- recent bt/log patterns ---"; logcat_since $(($(date +%s) - ${LOGCAT_CAPTURE_WINDOW_SECONDS:-180})) | grep -iE 'bluetooth|bt_stack|gatt|hci|l2cap|companion|cdm|bond|encryption|nearby|permission|rpa|privacy|niantic|pokemod|vpgp|location|fused|lmkd|audio focus' | tail -n ${LOGCAT_CAPTURE_LINES:-80}
   } > "$out" 2>/dev/null
   log "Pixel connectivity snapshot exported: $out"
 }

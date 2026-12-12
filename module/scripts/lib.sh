@@ -153,14 +153,30 @@ load_user_config() {
   . "$safe"
 }
 
+# logcat -t takes a line count unless it is given a time, so turn the start of a
+# window into an epoch timestamp. A busy phone writes hundreds of lines in a few
+# seconds, so a line count cannot cover the gap between watchdog checks.
+logcat_since() {
+  since="$1"; shift
+  logcat -d "$@" -t "$since.000" 2>/dev/null
+}
+
 # Return success once for each new, recent matching log event. Re-reading the
 # same logcat line can no longer increment the failure ladder every loop.
 fresh_log_fault() {
-  observer="$1"; pattern="$2"; lines="${3:-240}"
-  match=$(logcat -d -v epoch -t "$lines" 2>/dev/null | grep -iE "$pattern" | tail -n1)
+  observer="$1"; pattern="$2"; window="${3:-${FRESH_FAULT_MAX_AGE_SECONDS:-180}}"
+  [ "$window" -le "${FRESH_FAULT_MAX_AGE_SECONDS:-180}" ] || window="${FRESH_FAULT_MAX_AGE_SECONDS:-180}"
+  now=$(date +%s)
+  # Read everything since this observer last looked, but never further back
+  # than the window, so nothing between two checks is skipped.
+  checkfile="$STATE_DIR/log-check-$observer"
+  since=$(cat "$checkfile" 2>/dev/null) || since=0
+  case "$since" in ''|*[!0-9]*) since=0 ;; esac
+  if [ "$since" -lt $((now-window)) ] || [ "$since" -gt "$now" ]; then since=$((now-window)); fi
+  echo "$now" > "$checkfile"
+  match=$(logcat_since "$since" -v epoch | grep -iE "$pattern" | tail -n1)
   [ -n "$match" ] || return 1
   event_epoch=$(echo "$match" | awk '{print int($1)}')
-  now=$(date +%s)
   case "$event_epoch" in ''|*[!0-9]*) event_epoch="$now" ;; esac
   [ $((now-event_epoch)) -le "${FRESH_FAULT_MAX_AGE_SECONDS:-180}" ] || return 1
   signature=$(printf '%s' "$match" | cksum 2>/dev/null | awk '{print $1":"$2}')
