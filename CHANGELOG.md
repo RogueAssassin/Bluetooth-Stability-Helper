@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.12.2
+- Fixed: log checks read a fixed number of lines, which on a busy phone covered only a few seconds of each 25-30 second cycle. They now read everything since the previous check, and diagnostic reports and snapshots cover the configured number of seconds. More real faults are seen, so automatic recovery can trigger more often; the existing cooldown and hourly limit still apply.
+
 ## v1.12.1
 - Fixed: the watchdog exited during boot, so nothing was monitored or recovered after a reboot. It starts before `/sdcard` is available, and a failed `: >` redirection there ends Android's shell. The redirections are now non-fatal and the service waits for storage before using it.
 - Companion app: warns whenever the watchdog process is not running, including after a diagnostic report has written a fresh snapshot.

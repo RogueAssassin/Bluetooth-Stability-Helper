@@ -82,7 +82,7 @@ echo "Role/permission related state:"
 dumpsys role 2>/dev/null | head -120
 echo
 echo "Recent Bluetooth/location/VPGP³+/game logs:"
- logcat -d -t ${LOGCAT_CAPTURE_WINDOW_SECONDS:-180} 2>/dev/null | grep -iE "bluetooth|bt_stack|a2dp|gatt|ble|adapter|hci|companion|cdm|nearby|permission|rpa|privacy|location|gnss|fused|go plus|pokemod|vpgp|lmkd|audio focus" | tail -n ${LOGCAT_CAPTURE_LINES:-80}
+ logcat_since $(($(date +%s) - ${LOGCAT_CAPTURE_WINDOW_SECONDS:-180})) | grep -iE "bluetooth|bt_stack|a2dp|gatt|ble|adapter|hci|companion|cdm|nearby|permission|rpa|privacy|location|gnss|fused|go plus|pokemod|vpgp|lmkd|audio focus" | tail -n ${LOGCAT_CAPTURE_LINES:-80}
 } > "$OUT"
 cp "$OUT" "$LOCAL_STATUS_FILE" 2>/dev/null
 tail -n 80 "$LOG_DIR/bt-stability.log" > "$EXPORT_DIR/log-tail.txt" 2>/dev/null

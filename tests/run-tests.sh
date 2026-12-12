@@ -44,16 +44,16 @@ grep -q '^APPLY_APP_OPS_FIXES=0$' "$MODDIR/common/config.sh"
 # Runtime state is root-only; nothing the service sources or trusts lives on /sdcard.
 grep -q '^STATE_DIR="/data/adb/bsh-state"$' "$MODDIR/common/config.sh"
 grep -q '^STATE_DIR="/data/adb/bsh-state"$' "$MODDIR/service.sh"
-! grep -rq '/sdcard/Bluetooth-Stability-Helper/state' "$MODDIR"
-! grep -q 'STATE_DIR="$CONFIG_DIR/state"' "$MODDIR/service.sh" "$MODDIR/verify.sh" "$MODDIR/common/config.sh"
+! grep -rq '/sdcard/Bluetooth-Stability-Helper/state' "$MODDIR" || exit 1
+! grep -q 'STATE_DIR="$CONFIG_DIR/state"' "$MODDIR/service.sh" "$MODDIR/verify.sh" "$MODDIR/common/config.sh" || exit 1
 grep -q 'bsh-state' "$MODDIR/uninstall.sh"
-! grep -q '\[ -f "$USERCFG" \] && \. "$USERCFG"' "$MODDIR/service.sh"
-! grep -q '\[ -f "$LOCAL_USER_CONFIG" \] && \. "$LOCAL_USER_CONFIG"' "$MODDIR/scripts/diagnostics.sh"
+! grep -q '\[ -f "$USERCFG" \] && \. "$USERCFG"' "$MODDIR/service.sh" || exit 1
+! grep -q '\[ -f "$LOCAL_USER_CONFIG" \] && \. "$LOCAL_USER_CONFIG"' "$MODDIR/scripts/diagnostics.sh" || exit 1
 grep -q '^SKIPUNZIP=0$' "$MODDIR/customize.sh"
 grep -q '^bsh_print_environment$' "$MODDIR/customize.sh"
 grep -q '^bsh_verify_payload$' "$MODDIR/customize.sh"
-! grep -q '^on_install()' "$MODDIR/customize.sh"
-! grep -q '^print_modname()' "$MODDIR/customize.sh"
+! grep -q '^on_install()' "$MODDIR/customize.sh" || exit 1
+! grep -q '^print_modname()' "$MODDIR/customize.sh" || exit 1
 for profile in generic pixel samsung xiaomi oplus nothing motorola asus sony vivo huawei; do
   [ -f "$MODDIR/common/profiles/$profile.sh" ]
 done
@@ -171,12 +171,29 @@ fi
 TEST_LOG_LINE="$now.100 100 100 E BluetoothGatt: status=257 timeout"
 fresh_log_fault test-observer 'gatt.*(257|timeout)'
 
+# Logs are read by time, from the previous check and never further back than
+# the window. A bare line count would miss most of a busy phone's cycle.
+logcat() { printf '%s\n' "$*" > "$tmp/logcat-args"; }
+since_arg() { sed -E 's/.*-t ([0-9]+)\.000$/\1/' "$tmp/logcat-args"; }
+rm -f "$STATE_DIR/log-check-window-observer"
+start=$(date +%s); ! fresh_log_fault window-observer 'never'
+first=$(since_arg); [ "$first" -ge $((start-180)) ]; [ "$first" -le $(($(date +%s)-180)) ]
+echo $((start-40)) > "$STATE_DIR/log-check-window-observer"
+! fresh_log_fault window-observer 'never' 300; [ "$(since_arg)" = $((start-40)) ]
+for stale in $((start-5000)) $((start+5000)) junk; do
+  echo "$stale" > "$STATE_DIR/log-check-window-observer"
+  ! fresh_log_fault window-observer 'never' 300; [ "$(since_arg)" -ge $((start-180)) ]; [ "$(since_arg)" -le $(($(date +%s)-180)) ]
+done
+! grep -rnE 'logcat -d[^|]*-t +"?\$\{?(lines|LOGCAT)' "$MODDIR" || exit 1
+unset -f since_arg
+logcat() { printf '%s\n' "$TEST_LOG_LINE"; }
+
 cfg="$tmp/user-config.sh"
 printf '%s\n' 'WATCHDOG_INTERVAL=40' 'STALE_SESSION_ACTION=diagnose' 'WATCHDOG_INTERVAL=$(touch /data/local/tmp/bsh-injection)' 'UNKNOWN_SETTING=1' > "$cfg"
 load_user_config "$cfg"
 [ "$WATCHDOG_INTERVAL" = 40 ]
 [ "$STALE_SESSION_ACTION" = diagnose ]
-! grep -q '\$(' "$STATE_DIR/user-config.safe"
+! grep -q '\$(' "$STATE_DIR/user-config.safe" || exit 1
 
 # Out-of-range values are ignored.
 printf '%s\n' 'WATCHDOG_INTERVAL=0' 'MAX_RESTARTS_PER_HOUR=99' > "$cfg"
@@ -335,12 +352,12 @@ report="$tmp/report.txt"
 printf '%s\n' '  name: Alex Phone' 'address: AA:BB:CC:DD:EE:FF' 'peer XX:XX:XX:XX:D0:C0' 'ssid=HomeNet' \
   'shim::record 1 XX:XX:XX:XX:7A:1C BR_EDR cod:1-2-3 SecureConn:F name:Sam Buds' > "$report"
 sanitize_report_file "$report"
-! grep -Eq 'Alex|Sam Buds|AA:BB|D0:C0|HomeNet|\\1' "$report"
+! grep -Eq 'Alex|Sam Buds|AA:BB|D0:C0|HomeNet|\\1' "$report" || exit 1
 grep -q '^ssid=\[REDACTED\]$' "$report"
 
 # The service starts before /sdcard exists. A failed redirection on a special
 # built-in such as ':' kills Android's shells, so none may remain in the module.
-! grep -rnE '(^|[ |&;{]): >' "$MODDIR"
+! grep -rnE '(^|[ |&;{]): >' "$MODDIR" || exit 1
 MODDIR_UNDER_TEST="$MODDIR" sh -c 'CONFIG_DIR=/nonexistent-bsh; STATE_DIR="$1"; . "$MODDIR_UNDER_TEST/scripts/telemetry.sh"; telemetry_init; echo survived' sh "$tmp/state" 2>/dev/null | grep -qx survived
 [ "$(grep -n '^wait_until_boot_complete$' "$MODDIR/service.sh" | cut -d: -f1)" -lt "$(grep -n '^wait_until_storage_ready$' "$MODDIR/service.sh" | cut -d: -f1)" ]
 [ "$(grep -n '^wait_until_storage_ready$' "$MODDIR/service.sh" | cut -d: -f1)" -lt "$(grep -n '^ensure_files$' "$MODDIR/service.sh" | cut -d: -f1)" ]
