@@ -296,7 +296,7 @@ interaction_freeze_patterns() {
   [ "$ENABLE_INTERACTION_FREEZE_GUARD" = 1 ] || return 1
   active_bluetooth_game >/dev/null 2>&1 || return 1
   # Require a concrete failure. App names by themselves are not fault signals.
-  fresh_log_fault interaction-freeze 'gatt.*(status[ =:-]*(133|257)|busy|timeout|congested|disconnect|stuck|dead)|bluetoothgatt.*(busy|timeout|status[ =:-]*133)|bt_stack.*(timeout|hci.*(error|failed|timeout)|acl.*(failed|timeout)|l2cap.*(failed|timeout))|bluetooth.*(binder died|dead object|adapterservice.*(crash|died)|gattservice.*(crash|died))|(^|[^a-z])(ble|(start|stop)?le|bt|bluetooth|bluetoothle|btgatt)[ _.-]?scan.*(failed|stopped unexpectedly)|fused.*(stale|timeout)|location.*(stale|timeout)' "$INTERACTION_FREEZE_WINDOW_SECONDS" || return 1
+  fresh_log_fault interaction-freeze 'gatt[^/]*(status[ =:-]*(133|257)|busy|timeout|congested|disconnect|stuck|dead)|bluetoothgatt[^/]*(busy|timeout|status[ =:-]*133)|bt_stack[^/]*(timeout|hci[^/]*(error|failed|timeout)|acl[^/]*(failed|timeout)|l2cap[^/]*(failed|timeout))|bluetooth[^/]*(binder died|dead object|adapterservice[^/]*(crash|died)|gattservice[^/]*(crash|died))|(^|[^a-z])(ble|(start|stop)?le|bt|bluetooth|bluetoothle|btgatt)[ _.-]?scan[^/]*(failed|stopped unexpectedly)|fused[^/]*(stale|timeout)|location[^/]*(stale|timeout)' "$INTERACTION_FREEZE_WINDOW_SECONDS" || return 1
   c=$(cat "$INTERACTION_FREEZE_FILE" 2>/dev/null); [ -z "$c" ] && c=0; c=$((c+1)); echo "$c" > "$INTERACTION_FREEZE_FILE"
   log "Interaction freeze guard matched recent BLE/location/app stall pattern count=$c"
   [ "$POKEMONPLUS_AUTO_EXPORT_ON_STALL" = 1 ] && MODDIR="$MODDIR" sh "$MODDIR/scripts/diagnostics.sh" >/dev/null 2>&1
@@ -312,7 +312,7 @@ reset_interaction_freeze_count() { echo 0 > "$INTERACTION_FREEZE_FILE"; }
 scan_stall_patterns() {
   [ "$ENABLE_GO_PLUS_STALL_PATTERNS" = 1 ] || return 1
   active_bluetooth_game >/dev/null 2>&1 || return 1
-  fresh_log_fault scan-stall 'gatt.*(status[ =:-]*(133|257)|timeout|disconnect|dead|busy|congested)|go plus.*(disconnect|timeout|stale)|(^|[^a-z])(ble|(start|stop)?le|bt|bluetooth|bluetoothle|btgatt)[ _.-]?scan.*(failed|stopped unexpectedly|timeout)|bt_stack.*(hci.*(error|failed|timeout)|timeout)|bluetooth.*(crash|dead object|binder died)' || return 1
+  fresh_log_fault scan-stall 'gatt[^/]*(status[ =:-]*(133|257)|timeout|disconnect|dead|busy|congested)|go plus[^/]*(disconnect|timeout|stale)|(^|[^a-z])(ble|(start|stop)?le|bt|bluetooth|bluetoothle|btgatt)[ _.-]?scan[^/]*(failed|stopped unexpectedly)|bt_stack[^/]*(hci[^/]*(error|failed|timeout)|timeout)|bluetooth[^/]*(crash|dead object|binder died)' || return 1
   log "Recent logs contain BLE/GATT/location stall pattern while a Bluetooth-aware game is active"
   [ "$POKEMONPLUS_AUTO_EXPORT_ON_STALL" = 1 ] && MODDIR="$MODDIR" sh "$MODDIR/scripts/diagnostics.sh" >/dev/null 2>&1
   return 0

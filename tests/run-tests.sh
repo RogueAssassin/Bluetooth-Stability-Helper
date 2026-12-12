@@ -191,10 +191,12 @@ logcat() { printf '%s\n' "$TEST_LOG_LINE"; }
 # Stall patterns must only count Bluetooth scanners.
 for observer in interaction-freeze scan-stall; do
   pattern=$(grep -m1 "fresh_log_fault $observer " "$MODDIR/service.sh" | sed -E "s/^[^']*'//; s/'[^']*$//")
-  for line in 'BluetoothLeScanner: onScanFailed status=2' 'BtGatt.ScanManager: scan failed' 'BtScan.ScanController: scan stopped unexpectedly' 'bt_app: BLE scan failed' 'BluetoothAdapter: startLeScan failed'; do
+  for line in 'BluetoothLeScanner: onScanFailed status=2' 'BtGatt.ScanManager: scan failed' 'BtScan.ScanController: scan stopped unexpectedly' 'bt_app: BLE scan failed' 'BluetoothAdapter: startLeScan failed' 'BluetoothGatt: status=133 timeout'; do
     printf '%s\n' "$line" | grep -qiE "$pattern" || { echo "$observer missed: $line" >&2; exit 1; }
   done
-  for line in 'ModernMediaScanner: Failed to visit /system/media: java.nio.file.NoSuchFileException' 'WifiScanner: scan failed' 'Unable to complete file scan: failed' 'PackageManager: available scan failed'; do
+  for line in 'ModernMediaScanner: Failed to visit /system/media: java.nio.file.NoSuchFileException' 'WifiScanner: scan failed' 'Unable to complete file scan: failed' 'PackageManager: available scan failed' \
+    'BtScan.ScanManager: regularScanTimeout(Client(com.google.android.gms, ScannerId(3), mode[AMBIENT_DISCOVERY])): Moving filtered scan to downgraded scan' \
+    'artd: Running dex2oat: -Xbootclasspath:/apex/com.android.bt/javalib/framework-bluetooth.jar:/apex/com.android.crashrecovery/javalib/framework-crashrecovery.jar'; do
     if printf '%s\n' "$line" | grep -qiE "$pattern"; then echo "$observer wrongly matched: $line" >&2; exit 1; fi
   done
 done
