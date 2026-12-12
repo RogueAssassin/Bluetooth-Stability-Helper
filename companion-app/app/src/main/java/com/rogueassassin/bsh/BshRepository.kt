@@ -50,17 +50,26 @@ object BshRepository {
             .lineSequence().filter { it.isNotBlank() }
             .mapNotNull(BshEvent::parse).sortedByDescending { it.epoch }.toList()
 
+        val now = System.currentTimeMillis() / 1000
         val error = when {
             status == null && parseError != null -> parseError
             status == null -> "Module detected and enabled, but its boot API has not published a snapshot yet. Reboot once after installation; the service should then publish automatically."
             !module.enabled -> "The module is installed but currently disabled in the root manager."
             status.schema !in 1..3 -> "Unsupported manager API schema: " + status.schema
+            // The watchdog's sleep pauses during deep sleep, so an old snapshot
+            // alone does not mean the service died.
+            status.isStale(now) && RootBridge.serviceRunning() -> "The last watchdog snapshot is old. This is normal just after the phone wakes; if it stays, reboot to restart the service."
+            status.isStale(now) -> "The watchdog is not running. Values below are its last snapshot; reboot to restart the service."
             else -> null
         }
 
-        val health = RootBridge.read(HEALTH).getOrNull()?.let { BshHealth.parse(it) }
+        // Prefer the breakdown from the same snapshot as the score; the metrics
+        // file is exported on its own schedule and only serves older modules.
+        val health = status?.takeIf { it.healthComponents.isNotEmpty() }
+            ?.let { BshHealth(it.healthScore, it.healthComponents, it.acl?.abnormalWindowCount ?: 0) }
+            ?: RootBridge.read(HEALTH).getOrNull()?.let { BshHealth.parse(it) }
 
-        return CompanionSnapshot(true, RootBridge.rootProvider(), module, status, source, events, error, health)
+        return CompanionSnapshot(true, RootBridge.rootProvider(), module, status, source, events, error, health, now)
     }
 
     private fun property(raw: String, key: String): String? =

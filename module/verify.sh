@@ -12,10 +12,10 @@ warn=0
 . "$MODDIR/scripts/telemetry.sh"
 . "$MODDIR/scripts/manager_api.sh"
 telemetry_init
-manager_api_init
-manager_api_write_status
 apply_device_profile
 load_user_config "$USERCFG"
+manager_api_init
+manager_api_write_status
 
 pass() { echo "PASS: $1"; }
 warning() { echo "WARN: $1"; warn=$((warn+1)); }

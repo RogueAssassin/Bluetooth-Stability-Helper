@@ -16,7 +16,7 @@ API_CONFIG_SCHEMA_FILE="$API_DIR/config-schema.json"
 API_LAST_REFRESH_FILE="${STATE_DIR:-/data/adb/bsh-state}/manager-api-last-refresh"
 
 manager_api_json_escape() {
-  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+  printf '%s' "$1" | tr '\001-\037' ' ' | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
 manager_api_mirror_file() {
@@ -112,9 +112,9 @@ manager_api_write_status() {
   mkdir -p "$API_DIR" 2>/dev/null || return 1
   metrics_dir="${CONFIG_DIR:-/sdcard/Bluetooth-Stability-Helper}/metrics"
   api_status_tmp="$API_STATUS_FILE.tmp"
-  score=$(bluetooth_health_score 2>/dev/null); case "$score" in ''|*[!0-9]*) score=0 ;; esac
+  bluetooth_health_compute 2>/dev/null
+  score=$HEALTH_SCORE
   acl_count=$(cat "${STATE_DIR:-/data/adb/bsh-state}/acl-window-count" 2>/dev/null); case "$acl_count" in ''|*[!0-9]*) acl_count=0 ;; esac
-  acl_pen=$(acl_instability_penalty 2>/dev/null); case "$acl_pen" in ''|*[!0-9]*) acl_pen=0 ;; esac
   profile="${PROFILE_ID:-$(device_profile_id 2>/dev/null)}"; [ -n "$profile" ] || profile=unknown
   state=$(recovery_state 2>/dev/null); [ -n "$state" ] || state=UNKNOWN
   fault=$(cat "${STATE_DIR:-/data/adb/bsh-state}/last-fault-type" 2>/dev/null); [ -n "$fault" ] || fault=none
@@ -141,13 +141,14 @@ manager_api_write_status() {
   "zygisk": "$(manager_api_json_escape "$zygisk")",
   "profile": "$(manager_api_json_escape "$profile")",
   "health_score": $score,
+  "health_components": $(health_components_json),
   "acl_instability": {
     "guard_enabled": "${ENABLE_ACL_INSTABILITY_GUARD:-1}",
     "recovery_enabled": "${ACL_INSTABILITY_RECOVERY_ENABLED:-0}",
     "abnormal_window_count": $acl_count,
     "window_seconds": "${ACL_INSTABILITY_WINDOW_SECONDS:-240}",
     "threshold": "${ACL_INSTABILITY_THRESHOLD:-4}",
-    "health_penalty": $acl_pen,
+    "health_penalty": $HEALTH_ACL,
     "abnormal_reasons": "$(manager_api_json_escape "${ACL_ABNORMAL_DISCONNECT_REASONS:-8 11 34 40 61}")"
   },
   "recovery_state": "$(manager_api_json_escape "$state")",

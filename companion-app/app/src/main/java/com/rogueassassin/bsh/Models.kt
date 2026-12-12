@@ -37,8 +37,20 @@ data class BshStatus(
     val securityPatch:String, val activePokemonGo:String, val activePokemod:String,
     val settings:BshSettings, val androidCodename:String = "unknown", val previewBuild:String = "unknown",
     val pixelGeneration:String = "0", val pixelSocEra:String = "unknown",
-    val acl:BshAcl? = null
+    val acl:BshAcl? = null, val healthComponents:List<Pair<String,Int>> = emptyList()
 ) {
+ // The heartbeat age in the snapshot is frozen at write time, so a dead watchdog
+ // would look healthy forever. Add the age of the snapshot itself.
+ fun heartbeatAgeAt(now:Long):Long =
+    if (heartbeatAgeSeconds < 0 || epoch <= 0) -1 else heartbeatAgeSeconds + (now - epoch).coerceAtLeast(0)
+
+ // Stale after three missed watchdog ticks, and never sooner than 3 minutes.
+ fun isStale(now:Long):Boolean {
+    val limit = maxOf(180L, 3L * (settings.watchdogInterval.toLongOrNull() ?: 25L))
+    val age = heartbeatAgeAt(now).takeIf { it >= 0 } ?: if (epoch > 0) now - epoch else return false
+    return age > limit
+ }
+
  companion object {
   fun parse(raw:String):BshStatus {
    val j=JSONObject(raw); val s=j.optJSONObject("settings") ?: JSONObject()
@@ -57,7 +69,8 @@ data class BshStatus(
      s.optString("ble_scan_always_enabled","unknown"),s.optString("location_mode","unknown")),
     j.optString("android_codename","unknown"),j.optString("android_preview_build","unknown"),
     j.optString("pixel_generation","0"),j.optString("pixel_soc_era","unknown"),
-    BshAcl.parse(j.optJSONObject("acl_instability"))
+    BshAcl.parse(j.optJSONObject("acl_instability")),
+    BshHealth.components(j.optJSONObject("health_components"))
    )
   }
  }
@@ -68,11 +81,14 @@ data class BshStatus(
 data class BshHealth(val score:Int, val components:List<Pair<String,Int>>, val aclWindowCount:Int) {
     companion object {
         fun parse(raw:String):BshHealth? = runCatching {
-            val j = JSONObject(raw); val c = j.optJSONObject("components")
-            val comps = mutableListOf<Pair<String,Int>>()
-            if (c != null) for (k in c.keys()) comps.add(k to c.optInt(k, 0))
-            BshHealth(j.optInt("score", 0), comps, j.optInt("acl_abnormal_window_count", 0))
+            val j = JSONObject(raw)
+            BshHealth(j.optInt("score", 0), components(j.optJSONObject("components")), j.optInt("acl_abnormal_window_count", 0))
         }.getOrNull()
+
+        fun components(c:JSONObject?):List<Pair<String,Int>> {
+            if (c == null) return emptyList()
+            return c.keys().asSequence().map { it to c.optInt(it, 0) }.toList()
+        }
     }
 }
 
@@ -80,4 +96,4 @@ data class BshEvent(val epoch:Long,val timestamp:String,val type:String,val seve
  companion object { fun parse(line:String):BshEvent?=runCatching { val j=JSONObject(line); BshEvent(j.optLong("epoch",0),j.optString("timestamp",""),j.optString("type","event"),j.optString("severity","info"),j.optString("source","engine"),j.optString("message",""),j.optString("action",""),j.optString("outcome","")) }.getOrNull() }
 }
 data class ModuleInfo(val detected:Boolean,val version:String,val enabled:Boolean)
-data class CompanionSnapshot(val rootAvailable:Boolean,val rootProvider:String,val module:ModuleInfo,val status:BshStatus?,val apiSource:String,val events:List<BshEvent>,val error:String?,val health:BshHealth?=null)
+data class CompanionSnapshot(val rootAvailable:Boolean,val rootProvider:String,val module:ModuleInfo,val status:BshStatus?,val apiSource:String,val events:List<BshEvent>,val error:String?,val health:BshHealth?=null,val loadedAt:Long=System.currentTimeMillis()/1000)
