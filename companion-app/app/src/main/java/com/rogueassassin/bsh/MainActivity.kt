@@ -31,11 +31,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    // Root polling runs only while the app is on screen.
+    private var started by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { BshTheme { BshApp() } }
+        setContent { BshTheme { BshApp(started) } }
     }
+
+    override fun onStart() { super.onStart(); started = true }
+    override fun onStop() { started = false; super.onStop() }
 }
 
 private fun scoreColor(score: Int): Color = when {
@@ -47,19 +53,18 @@ private fun scoreColor(score: Int): Color = when {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BshApp() {
+private fun BshApp(started: Boolean) {
     var tab by remember { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
     var snapshot by remember { mutableStateOf<CompanionSnapshot?>(null) }
 
-    LaunchedEffect(refresh) {
-        loading = true
-        snapshot = withContext(Dispatchers.IO) { BshRepository.load() }
-        loading = false
+    // Refresh in place: the current screen stays up until new data arrives, so
+    // scroll position and an in-progress diagnostic report survive a refresh.
+    LaunchedEffect(refresh, started) {
+        if (started) snapshot = withContext(Dispatchers.IO) { BshRepository.load() }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(started) {
+        while (started) {
             delay(30_000)
             refresh++
         }
@@ -90,8 +95,7 @@ private fun BshApp() {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
-                loading -> CenterMessage("Reading Bluetooth Stability Helper…")
-                snapshot == null -> CenterMessage("Unable to load companion state.")
+                snapshot == null -> CenterMessage("Reading Bluetooth Stability Helper…")
                 tab == 0 -> Overview(snapshot!!) { refresh++ }
                 tab == 1 -> Activity(snapshot!!)
                 tab == 2 -> Device(snapshot!!)
@@ -109,7 +113,7 @@ private fun Overview(snapshot: CompanionSnapshot, onRefresh: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { Spacer(Modifier.height(4.dp)) }
-        item { StatusStrip(snapshot.module.detected && snapshot.module.enabled, s != null, snapshot.rootAvailable) }
+        item { StatusStrip(snapshot.module.detected && snapshot.module.enabled, s != null && !s.isStale(snapshot.loadedAt), snapshot.rootAvailable) }
         snapshot.error?.let { item { WarningCard(it) } }
 
         if (s != null) {
@@ -118,8 +122,8 @@ private fun Overview(snapshot: CompanionSnapshot, onRefresh: () -> Unit) {
             s.acl?.let { item { AclCard(it) } }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SmallMetric("Bluetooth", if (s.bluetoothEnabled == "1") "On" else s.bluetoothEnabled, Modifier.weight(1f))
-                    SmallMetric("Heartbeat", heartbeat(s.heartbeatAgeSeconds), Modifier.weight(1f))
+                    SmallMetric("Bluetooth", bluetoothLabel(s.bluetoothEnabled), Modifier.weight(1f))
+                    SmallMetric("Heartbeat", heartbeat(s, snapshot.loadedAt), Modifier.weight(1f))
                 }
             }
             item {
@@ -352,7 +356,7 @@ private fun Support(snapshot: CompanionSnapshot, onRefresh: () -> Unit) {
         item { InfoCard("Root access", if (snapshot.rootAvailable) "Granted • " + snapshot.rootProvider else "Unavailable") }
         item { InfoCard("Module", if (snapshot.module.detected) "Detected • v" + snapshot.module.version else "Not detected") }
         item { InfoCard("Module enabled", if (snapshot.module.enabled) "Yes" else "No") }
-        item { InfoCard("Manager API", if (s != null) s.serviceState + " • schema " + s.schema + " • " + apiFreshness(s) else "Unavailable") }
+        item { InfoCard("Manager API", if (s != null) s.serviceState + " • schema " + s.schema + " • " + apiFreshness(s, snapshot.loadedAt) else "Unavailable") }
         item { InfoCard("API source", snapshot.apiSource) }
         item { InfoCard("Status updated", s?.timestamp ?: "No snapshot") }
         snapshot.error?.let { item { WarningCard(it) } }
@@ -493,10 +497,19 @@ private fun componentLabel(name: String): String = when (name) {
     else -> name.replace('_', ' ')
 }
 
-private fun heartbeat(age: Long) = when {
-    age < 0 -> "Unknown"
-    age < 90 -> age.toString() + "s"
-    else -> "Stale " + age + "s"
+private fun heartbeat(status: BshStatus, now: Long): String {
+    val age = status.heartbeatAgeAt(now)
+    return when {
+        age < 0 -> "Unknown"
+        status.isStale(now) -> "Stale " + age + "s"
+        else -> age.toString() + "s"
+    }
+}
+
+private fun bluetoothLabel(value: String) = when (value) {
+    "1" -> "On"
+    "0" -> "Off"
+    else -> "Unknown"
 }
 
 private fun friendlyNone(value: String) =
@@ -509,12 +522,11 @@ private fun formatUptime(seconds: Long): String {
     return if (h > 0) "${h}h ${m}m" else "${m}m"
 }
 
-private fun apiFreshness(status: BshStatus): String {
-    val now = System.currentTimeMillis() / 1000
+private fun apiFreshness(status: BshStatus, now: Long): String {
     val age = if (status.epoch > 0) now - status.epoch else -1
     return when {
         age < 0 -> "age unknown"
-        age <= 90 -> "fresh"
-        else -> "stale ${age}s"
+        status.isStale(now) -> "stale ${age}s"
+        else -> "fresh"
     }
 }

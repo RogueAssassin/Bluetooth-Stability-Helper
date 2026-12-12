@@ -109,6 +109,13 @@ cap_runtime_files() {
     [ -n "$size_kb" ] && [ "$size_kb" -gt "${METRICS_MAX_KB:-512}" ] && : > "$CONFIG_DIR/metrics/bluetooth-health.json"
   }
 }
+# Evidence gathered before this service start is stale. Recovery history,
+# cooldown and the hourly cap are deliberately kept.
+reset_boot_state() {
+  rm -f "$STATE_DIR/acl-last-line" "$STATE_DIR/acl-events" "$STATE_DIR/acl-window-count" \
+    "$STATE_DIR/service-heartbeat" "$STATE_DIR/service-start-time" \
+    "$STATE_DIR/bt-manager.dump" "$FAIL_COUNT_FILE" "$LAST_FAILURE_SIGNAL_FILE" "$INTERACTION_FREEZE_FILE" 2>/dev/null
+}
 wait_until_boot_complete() { until [ "$(getprop sys.boot_completed)" = "1" ]; do sleep 5; done; sleep 25; }
 watchdog_sleep() {
   base="${WATCHDOG_INTERVAL:-25}"; case "$base" in ''|*[!0-9]*) base=25 ;; esac
@@ -213,15 +220,6 @@ apply_static_tuning() {
   }
 }
 
-bt_enabled_setting() { settings get global bluetooth_on 2>/dev/null; }
-bt_process_count() {
-  count=0
-  for name in com.android.bluetooth android.hardware.bluetooth-service android.hardware.bluetooth-service.default android.hardware.bluetooth.audio-service vendor.qti.bluetooth@1.0-service vendor.bluetooth_service; do
-    pidof "$name" >/dev/null 2>&1 && count=$((count+1))
-  done
-  if [ "$count" -eq 0 ] && ps -A 2>/dev/null | grep -iE 'com\.android\.bluetooth|android\.hardware\.bluetooth|vendor\..*bluetooth' | grep -v grep >/dev/null 2>&1; then count=1; fi
-  echo "$count"
-}
 # One bluetooth_manager snapshot per watchdog tick. The manager check, the ACL
 # observer and every health-score computation reuse it instead of each issuing
 # their own dumpsys; recovery verification refreshes it explicitly.
@@ -232,15 +230,6 @@ refresh_bt_dump() {
   else
     rm -f "$BT_DUMP_FILE" "$BT_DUMP_FILE.tmp" 2>/dev/null
   fi
-}
-bt_dump() { if [ -s "$BT_DUMP_FILE" ]; then cat "$BT_DUMP_FILE"; else dumpsys bluetooth_manager 2>/dev/null; fi; }
-health_bad_state() {
-  [ "$(bt_enabled_setting)" = 1 ] || return 1
-  summary="$(bt_dump | tr '[:upper:]' '[:lower:]')"
-  [ -n "$summary" ] || return 1
-  echo "$summary" | grep -Eq 'state:.*on|state *= *on|enabled: *true|isenabled\(\): *true' && return 1
-  echo "$summary" | grep -Eq 'state:.*off|state *= *off|enabled: *false|isenabled\(\): *false' && return 0
-  return 1
 }
 
 active_bluetooth_game() { for pkg in $BLUETOOTH_GAME_PACKAGE_CANDIDATES; do package_running "$pkg" && { echo "$pkg"; return 0; }; done; return 1; }
@@ -339,9 +328,15 @@ acl_instability_patterns() {
   [ "$new" -gt 0 ] && acl_record_new_events "$new"
   count=$(acl_abnormal_window_count); case "$count" in ''|*[!0-9]*) count=0 ;; esac
   echo "$count" > "$STATE_DIR/acl-window-count" 2>/dev/null
+  # Only new disconnects are new evidence. A cluster that is merely still inside
+  # the window must not be reported again or advance the recovery ladder.
+  [ "$new" -gt 0 ] || return 1
   [ "$count" -ge "${ACL_INSTABILITY_THRESHOLD:-4}" ] || return 1
   log "ACL link instability: $count abnormal disconnects within ${ACL_INSTABILITY_WINDOW_SECONDS:-240}s"
-  echo "acl_link_instability" > "$STATE_DIR/last-fault-type"
+  # Observe-only evidence must not relabel a fault another check raised this tick.
+  if [ "${ACL_INSTABILITY_RECOVERY_ENABLED:-0}" = 1 ] || [ "${bad:-0}" != 1 ]; then
+    echo "acl_link_instability" > "$STATE_DIR/last-fault-type"
+  fi
   record_event "fault" "warning" "acl-observer" "Abnormal ACL disconnect cluster: $count within ${ACL_INSTABILITY_WINDOW_SECONDS:-240}s" "observe" ""
   pixel_connectivity_snapshot
   # Observe-only unless explicitly opted in: the cluster is recorded and scored,
@@ -594,6 +589,8 @@ main_loop() {
     watchdog_sleep
   done
 }
+
+reset_boot_state
 
 # Publish a private BOOTING snapshot before Android finishes booting so the
 # companion can distinguish service startup from a missing/broken API.

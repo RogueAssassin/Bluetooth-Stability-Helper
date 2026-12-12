@@ -23,7 +23,7 @@ The current API schema is **3**. The companion accepts schemas 1–3 for migrati
 
 ## status.json
 
-The periodically refreshed atomic snapshot exposes module identity/version, BOOTING/READY service lifecycle and uptime, root/Zygisk environment, selected OEM profile, Bluetooth health score, recovery state, last fault/recovery outcome, adapter/process health, watchdog heartbeat age, Android/device/build/security-patch information, active supported apps, and the effective bounded watchdog/recovery settings.
+The periodically refreshed atomic snapshot exposes module identity/version, BOOTING/READY service lifecycle and uptime, root/Zygisk environment, selected OEM profile, Bluetooth health score and its `health_components` penalty breakdown, recovery state, last fault/recovery outcome, adapter/process health, watchdog heartbeat age, Android/device/build/security-patch information, active supported apps, and the effective bounded watchdog/recovery settings.
 
 ## capabilities.json
 

@@ -226,7 +226,7 @@ grep -q '"failure_threshold":' "$API_STATUS_FILE"
 grep -q '"android_codename": "REL"' "$API_STATUS_FILE"
 grep -q '"android_preview_build": "no"' "$API_STATUS_FILE"
 grep -Fq 'BSH-Diagnostics-' "$MODDIR/scripts/diagnostics.sh"
-grep -Fq 'REDACTED-MAC' "$MODDIR/scripts/diagnostics.sh"
+grep -Fq 'sanitize_report_file "$item"' "$MODDIR/scripts/diagnostics.sh"
 grep -q '"read_only": true' "$API_CAPABILITIES_FILE"
 grep -q '"remote_commands": false' "$API_CAPABILITIES_FILE"
 grep -q '"WATCHDOG_INTERVAL"' "$API_CONFIG_SCHEMA_FILE"
@@ -265,6 +265,77 @@ d = json.load(open(sys.argv[1], encoding="utf-8"))
 assert "components" in d and "acl_instability" in d["components"], d
 assert "acl_abnormal_window_count" in d, d
 PY
+
+# --- Evidence processing ----------------------------------------------------
+reset_test_paths
+# Connection history ("State:Disconnected" contains "on") never decides the
+# adapter state; only the header lines do.
+state_of() { printf '%b' "$1" | bt_adapter_state_from_dump; }
+[ "$(state_of '  enabled: false\n  state: OFF\n  aclStateChangeCallback: State:Disconnected, reason:8\n')" = off ]
+[ "$(state_of '  enabled: true\r\n  state: ON\r\n  profile state: off\r\n')" = on ]
+[ "$(state_of '  state: BLE_ON\n')" = on ]
+[ "$(state_of '  aclStateChangeCallback: State:Connected\n')" = unknown ]
+
+# Diagnostics and verification source only the libraries, so every probe the
+# status snapshot needs must be defined there.
+(
+  . "$MODDIR/scripts/lib.sh"
+  for fn in bt_enabled_setting bt_process_count health_bad_state; do command -v "$fn" >/dev/null; done
+)
+for script in "$MODDIR/scripts/diagnostics.sh" "$MODDIR/verify.sh"; do
+  [ "$(grep -n '^load_user_config' "$script" | cut -d: -f1)" -lt "$(grep -n '^manager_api_write_status' "$script" | cut -d: -f1)" ]
+done
+
+# The score always equals 100 minus its published components.
+settings() { [ "$3" = bluetooth_on ] && echo 1; return 0; }
+dumpsys() { printf '  state: ON\n'; }
+pidof() { return 0; }
+date +%s > "$STATE_DIR/last-fresh-fault-epoch"
+echo 2 > "$STATE_DIR/acl-window-count"
+bluetooth_health_compute
+[ "$HEALTH_STALL" = 30 ]
+[ "$HEALTH_ACL" = 14 ]
+[ "$HEALTH_SCORE" = 56 ]
+[ "$(bluetooth_health_score)" = 56 ]
+# Inside a condition, so optional state files that do not exist yet are not fatal.
+if ! manager_api_write_status; then echo "status snapshot failed" >&2; exit 1; fi
+python3 - "$API_STATUS_FILE" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["health_score"] == max(0, 100 - sum(d["health_components"].values())), d
+assert d["bluetooth_enabled"] == "1", d
+PY
+
+# A clean first scan is a baseline; the first cluster after it is counted.
+rm -f "$STATE_DIR/acl-last-line"
+printf 'nothing abnormal\n' > "$acl_dump"
+[ "$(acl_new_abnormal_count "$acl_dump")" = 0 ]
+printf '%s\n' '  11-02 18:00:00.000 aclStateChangeCallback: State:Disconnected, reason:8' >> "$acl_dump"
+[ "$(acl_new_abnormal_count "$acl_dump")" = 1 ]
+[ "$(acl_new_abnormal_count "$acl_dump")" = 0 ]
+
+# Diagnostic-only observers do not relabel the fault being acted on.
+echo bt_manager_bad_state > "$STATE_DIR/last-fault-type"
+TEST_LOG_LINE="$(date +%s).000 100 100 W CompanionDeviceManager: bond lost"
+fresh_log_fault android17-observer 'bond.*lost'
+[ "$(cat "$STATE_DIR/last-fault-type")" = bt_manager_bad_state ]
+
+# Overrides edited on a PC (CRLF, leading zeros) are applied as plain decimals.
+printf 'WATCHDOG_INTERVAL=045\r\nWATCHDOG_JITTER_SECONDS=08  \r\nLOG_DEDUP_SECONDS=0\r\n' > "$cfg"
+load_user_config "$cfg"
+[ "$WATCHDOG_INTERVAL" = 45 ]
+[ "$WATCHDOG_JITTER_SECONDS" = 8 ]
+[ "$LOG_DEDUP_SECONDS" = 0 ]
+
+# Control characters cannot break the JSON contract.
+[ "$(manager_api_json_escape "$(printf 'a\nb\tc')")" = 'a b c' ]
+
+# Support bundles carry no hardware addresses, device names or identifiers.
+report="$tmp/report.txt"
+printf '%s\n' '  name: Alex Phone' 'address: AA:BB:CC:DD:EE:FF' 'peer XX:XX:XX:XX:D0:C0' 'ssid=HomeNet' > "$report"
+sanitize_report_file "$report"
+! grep -Eq 'Alex|AA:BB|D0:C0|HomeNet|\\1' "$report"
+grep -q '^ssid=\[REDACTED\]$' "$report"
 
 # Exercise the modern top-level installer with a temporary Pixel payload.
 install_root="$tmp/install-module"

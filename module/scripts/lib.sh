@@ -7,7 +7,7 @@ mkdir -p "$STATE_DIR"
 _log_should_keep() {
   msg="$1"
   [ "${LOG_IMPORTANT_ONLY:-1}" != "1" ] && return 0
-  echo "$msg" | grep -qiE 'start|boot|clean|guard active|warning|error|fail|failure|recover|recovery|restart|skipped|stale|stall|freeze|crash|binder died|dead object|gatt|hci|bond|encryption|permission|location warning|bluetooth enabled but no|did not report|health score: ([0-6][0-9]|70)|snapshot|exported|max|storage|rotat|prun|cleanup|Pokémon GO running|not detected' && return 0
+  echo "$msg" | grep -qiE 'start|boot|clean|guard active|warning|error|fail|failure|recover|recovery|restart|skipped|stale|stall|freeze|crash|binder died|dead object|gatt|hci|bond|encryption|permission|location warning|bluetooth enabled but no|did not report|health score: ([0-6][0-9]|70)|snapshot|exported|max|storage|rotat|prun|cleanup|Pokémon GO running|not detected|instability' && return 0
   return 1
 }
 
@@ -119,6 +119,8 @@ load_user_config() {
   safe="$STATE_DIR/user-config.safe"
   : > "$safe" || return 1
   while IFS= read -r line || [ -n "$line" ]; do
+    # Files edited on a PC often carry CRLF endings or trailing spaces.
+    line=$(printf '%s' "$line" | tr -d '\r' | sed 's/[[:space:]]*$//')
     case "$line" in ''|'#'*) continue ;; esac
     key=${line%%=*}; value=${line#*=}
     [ "$key" != "$line" ] || { log "Config warning: ignored malformed override"; continue; }
@@ -129,6 +131,8 @@ load_user_config() {
     case "$key" in
       WATCHDOG_INTERVAL|LOG_IMPORTANT_ONLY|LOG_DEDUP_SECONDS|LOG_BOOT_CLEAN|LOG_ROTATE_SIZE_KB|LOG_KEEP_ROTATED_COUNT|LOG_MAX_TOTAL_MB|EXPORT_MAX_FILES|METRICS_MAX_KB|SNAPSHOT_MAX_FILES|LOGCAT_CAPTURE_LINES|LOGCAT_CAPTURE_WINDOW_SECONDS|MAX_RESTARTS_PER_HOUR|FAILURE_THRESHOLD|FAILURE_WINDOW_SECONDS|RECOVERY_COOLDOWN|FRESH_FAULT_MAX_AGE_SECONDS|STALE_SESSION_MINUTES|ENABLE_STALE_SESSION_WATCHDOG|STALE_SESSION_BT_REFRESH|ENABLE_INTERACTION_FREEZE_GUARD|INTERACTION_FREEZE_RECOVERY_AFTER_MATCHES|ENABLE_ADAPTER_TOGGLE_RECOVERY|ENABLE_BLUETOOTH_APP_FORCE_STOP|ENABLE_A2DP_OFFLOAD_DISABLE|ENABLE_BLE_SCAN_ALWAYS|ENABLE_WIFI_SCAN_THROTTLE_OFF|ENABLE_LOCATION_BG_THROTTLE_OFF|APPLY_APP_OPS_FIXES|APPLY_RESTRICTED_STANDBY_FIXES|WHITELIST_BLUETOOTH|WHITELIST_GMS|WHITELIST_POKEMON_GO|WHITELIST_POKEMOD|RUN_DIAGNOSTICS_ON_BOOT|ENABLE_ACL_INSTABILITY_GUARD|ACL_INSTABILITY_WINDOW_SECONDS|ACL_INSTABILITY_THRESHOLD|ACL_INSTABILITY_MAX_NEW_PER_TICK|ACL_INSTABILITY_RECOVERY_ENABLED|WATCHDOG_JITTER_SECONDS)
         printf '%s' "$value" | grep -Eq '^[0-9]+$' || { log "Config warning: ignored invalid numeric override: $key"; continue; }
+        # "08" is invalid octal in shell arithmetic; store plain decimals.
+        value=$(printf '%s' "$value" | sed 's/^0*\([0-9]\)/\1/')
         _numeric_override_in_range "$key" "$value" || { log "Config warning: ignored out-of-range override: $key=$value"; continue; }
         printf '%s=%s\n' "$key" "$value" >> "$safe"
         ;;
@@ -166,7 +170,12 @@ fresh_log_fault() {
   echo "$signature" > "$sigfile"
   echo "$event_epoch" > "$STATE_DIR/last-fresh-fault-epoch"
   printf '%s\n' "$match" > "$STATE_DIR/last-fresh-fault.txt"
-  echo "$observer" > "$STATE_DIR/last-fault-type"
+  # Bond/CDM observers are diagnostic only and must not relabel the fault that
+  # a recovery is attributed to.
+  case "$observer" in
+    android16-observer|android17-observer) ;;
+    *) echo "$observer" > "$STATE_DIR/last-fault-type" ;;
+  esac
   command -v record_event >/dev/null 2>&1 && record_event "fault" "warning" "$observer" "Fresh fault evidence accepted" "" ""
   return 0
 }
@@ -202,13 +211,17 @@ acl_new_abnormal_count() {
   prev=""
   [ -f "$prevfile" ] && prev=$(cat "$prevfile" 2>/dev/null)
   lines=$(acl_abnormal_lines < "$dump")
-  [ -n "$lines" ] || { echo 0; return; }
+  if [ -z "$lines" ]; then
+    # A clean first scan is still a baseline, so the next cluster is counted.
+    [ -n "$prev" ] || echo none > "$prevfile" 2>/dev/null
+    echo 0; return
+  fi
   newest=$(printf '%s\n' "$lines" | tail -n1)
   total=$(printf '%s\n' "$lines" | wc -l | tr -d ' ')
   if [ -z "$prev" ]; then
     new=0
   else
-    idx=$(printf '%s\n' "$lines" | grep -nFx "$prev" | head -n1 | cut -d: -f1)
+    idx=$(printf '%s\n' "$lines" | grep -nFx -e "$prev" | tail -n1 | cut -d: -f1)
     if [ -n "$idx" ]; then new=$((total - idx)); else new=$total; fi
   fi
   cap="${ACL_INSTABILITY_MAX_NEW_PER_TICK:-10}"
@@ -240,6 +253,49 @@ acl_instability_penalty() {
   case "$c" in ''|*[!0-9]*) c=0 ;; esac
   [ "$c" -le 0 ] && { echo 0; return; }
   p=$((c * 7)); [ "$p" -gt 30 ] && p=30; echo "$p"
+}
+
+bt_enabled_setting() { settings get global bluetooth_on 2>/dev/null; }
+bt_process_count() {
+  count=0
+  for name in com.android.bluetooth android.hardware.bluetooth-service android.hardware.bluetooth-service.default android.hardware.bluetooth.audio-service vendor.qti.bluetooth@1.0-service vendor.bluetooth_service; do
+    pidof "$name" >/dev/null 2>&1 && count=$((count+1))
+  done
+  if [ "$count" -eq 0 ] && ps -A 2>/dev/null | grep -iE 'com\.android\.bluetooth|android\.hardware\.bluetooth|vendor\..*bluetooth' | grep -v grep >/dev/null 2>&1; then count=1; fi
+  echo "$count"
+}
+# Only the watchdog sets BT_DUMP_FILE (its per-tick snapshot). Diagnostics and
+# verification leave it unset and always read the live manager.
+bt_dump() { if [ -n "${BT_DUMP_FILE:-}" ] && [ -s "$BT_DUMP_FILE" ]; then cat "$BT_DUMP_FILE"; else dumpsys bluetooth_manager 2>/dev/null; fi; }
+# Read dumpsys bluetooth_manager text on stdin and print on, off or unknown.
+# Only the adapter header lines count: connection history further down contains
+# "State:Connected"/"State:Disconnected", which must never read as adapter state.
+bt_adapter_state_from_dump() {
+  awk '
+    { l = tolower($0); sub(/\r$/, "", l) }
+    state == "" && l ~ /^[ \t]*state[ \t]*[:=]/ {
+      v = l; sub(/^[^:=]*[:=][ \t]*/, "", v); sub(/[ \t,].*$/, "", v)
+      if (v == "on" || v == "ble_on" || v == "turning_on") state = "on"
+      else if (v == "off") state = "off"
+      else state = "unknown"
+    }
+    enabled == "" && l ~ /^[ \t]*(enabled|isenabled\(\))[ \t]*:/ {
+      if (l ~ /:[ \t]*true/) enabled = "on"; else if (l ~ /:[ \t]*false/) enabled = "off"
+    }
+    END {
+      if (state != "") print state
+      else if (enabled != "") print enabled
+      else print "unknown"
+    }'
+}
+health_bad_state() {
+  [ "$(bt_enabled_setting)" = 1 ] || return 1
+  [ "$(bt_dump | bt_adapter_state_from_dump)" = off ]
+}
+
+# Keep support exports free of hardware addresses, device names and identifiers.
+sanitize_report_file() {
+  sed -i -E 's/([0-9A-Fa-fXx]{2}:){5}[0-9A-Fa-f]{2}/[REDACTED-MAC]/g; s/(android_id|serial|ssid|bssid)([=: ])[^ ,"]+/\1\2[REDACTED]/Ig; s/^([[:space:]]*name:[[:space:]]*).+/\1[REDACTED]/I' "$1" 2>/dev/null || true
 }
 
 sdk_int() { getprop ro.build.version.sdk 2>/dev/null; }
@@ -325,42 +381,39 @@ device_profile_id() {
 recent_bt_stall_score_penalty() {
   active_bluetooth_game >/dev/null 2>&1 || { echo 0; return; }
   last=$(cat "$STATE_DIR/last-fresh-fault-epoch" 2>/dev/null); now=$(date +%s)
-  [ -n "$last" ] && [ $((now-last)) -le "${FRESH_FAULT_MAX_AGE_SECONDS:-180}" ] && echo 20 || echo 0
+  [ -n "$last" ] && [ $((now-last)) -le "${FRESH_FAULT_MAX_AGE_SECONDS:-180}" ] && echo 30 || echo 0
 }
-bluetooth_health_score() {
-  score=100
-  [ "$(bt_enabled_setting)" = 1 ] || score=$((score-35))
-  [ "$(bt_process_count)" -gt 0 ] || score=$((score-25))
-  health_bad_state && score=$((score-20))
-  penalty=$(recent_bt_stall_score_penalty); score=$((score-penalty))
-  active_bluetooth_game >/dev/null 2>&1 && [ "$penalty" -gt 0 ] && score=$((score-10))
-  score=$((score - $(acl_instability_penalty)))
-  [ "$score" -lt 0 ] && score=0
-  echo "$score"
+# Evaluate every signal once so the score and its component breakdown always
+# agree: HEALTH_SCORE is 100 minus the HEALTH_* penalties (floored at 0).
+bluetooth_health_compute() {
+  HEALTH_BT_OFF=0; HEALTH_NO_PROCESS=0; HEALTH_BAD_STATE=0
+  [ "$(bt_enabled_setting)" = 1 ] || HEALTH_BT_OFF=35
+  [ "$(bt_process_count)" -gt 0 ] || HEALTH_NO_PROCESS=25
+  health_bad_state && HEALTH_BAD_STATE=20
+  HEALTH_STALL=$(recent_bt_stall_score_penalty); case "$HEALTH_STALL" in ''|*[!0-9]*) HEALTH_STALL=0 ;; esac
+  HEALTH_ACL=$(acl_instability_penalty); case "$HEALTH_ACL" in ''|*[!0-9]*) HEALTH_ACL=0 ;; esac
+  HEALTH_SCORE=$((100 - HEALTH_BT_OFF - HEALTH_NO_PROCESS - HEALTH_BAD_STATE - HEALTH_STALL - HEALTH_ACL))
+  [ "$HEALTH_SCORE" -lt 0 ] && HEALTH_SCORE=0
+  return 0
 }
+health_components_json() {
+  printf '{"bluetooth_off":%s,"no_bt_process":%s,"adapter_bad_state":%s,"recent_stall":%s,"acl_instability":%s}' \
+    "$HEALTH_BT_OFF" "$HEALTH_NO_PROCESS" "$HEALTH_BAD_STATE" "$HEALTH_STALL" "$HEALTH_ACL"
+}
+bluetooth_health_score() { bluetooth_health_compute; echo "$HEALTH_SCORE"; }
 export_bluetooth_health_score() {
   [ "${ENABLE_BLUETOOTH_HEALTH_SCORE:-1}" = 1 ] || return 0
   metrics_dir="${CONFIG_DIR:-/sdcard/Bluetooth-Stability-Helper}/metrics"; mkdir -p "$metrics_dir"
-  score=$(bluetooth_health_score)
-  stall_pen=$(recent_bt_stall_score_penalty 2>/dev/null); case "$stall_pen" in ''|*[!0-9]*) stall_pen=0 ;; esac
-  acl_pen=$(acl_instability_penalty 2>/dev/null); case "$acl_pen" in ''|*[!0-9]*) acl_pen=0 ;; esac
+  bluetooth_health_compute
+  score=$HEALTH_SCORE
   acl_count=$(cat "$STATE_DIR/acl-window-count" 2>/dev/null); case "$acl_count" in ''|*[!0-9]*) acl_count=0 ;; esac
-  [ "$(bt_enabled_setting)" = 1 ] && bt_off_pen=0 || bt_off_pen=35
-  [ "$(bt_process_count)" -gt 0 ] && proc_pen=0 || proc_pen=25
-  health_bad_state && state_pen=20 || state_pen=0
   cat > "$metrics_dir/bluetooth-health.json" <<EOF
 {
   "timestamp": "$(date '+%F %T')",
   "score": $score,
-  "components": {
-    "bluetooth_off": $bt_off_pen,
-    "no_bt_process": $proc_pen,
-    "adapter_bad_state": $state_pen,
-    "recent_stall": $stall_pen,
-    "acl_instability": $acl_pen
-  },
+  "components": $(health_components_json),
   "acl_abnormal_window_count": $acl_count,
-  "device": "$(getprop ro.product.brand 2>/dev/null) $(getprop ro.product.model 2>/dev/null)",
+  "device": "$(json_escape "$(getprop ro.product.brand 2>/dev/null) $(getprop ro.product.model 2>/dev/null)")",
   "sdk": "$(sdk_int)",
   "android": "$(getprop ro.build.version.release 2>/dev/null)",
   "build_id": "$(build_id)",

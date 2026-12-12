@@ -13,7 +13,7 @@ The UI uses Material 3 with Material You dynamic color (the device accent) on An
 
 ## Data access
 
-The app detects the module independently from `/data/adb/modules/btstabilityhelper/module.prop`, then reads the canonical private schema-3 API. It falls back to the shared-storage API mirror when needed. Schema 1 remains accepted for migration compatibility. The additive `acl_instability` status block and the `metrics/bluetooth-health.json` component breakdown are read when present and ignored when absent, so the app stays compatible with older engine builds.
+The app detects the module independently from `/data/adb/modules/btstabilityhelper/module.prop`, then reads the canonical private schema-3 API. It falls back to the shared-storage API mirror when needed. Schema 1 remains accepted for migration compatibility. The additive `acl_instability` status block and the `health_components` breakdown (from `metrics/bluetooth-health.json` on older engines) are read when present and ignored when absent, so the app stays compatible with older engine builds.
 
 Root access is restricted to fixed BSH paths. The app has no arbitrary shell UI and does not make Bluetooth recovery decisions.
 

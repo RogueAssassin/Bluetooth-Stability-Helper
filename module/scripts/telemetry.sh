@@ -17,7 +17,7 @@ telemetry_init() {
 json_escape() {
   # Telemetry values are generated as single-line scalar fields. Escape only
   # JSON-significant backslashes and quotes to keep Android /system/bin/sh portable.
-  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+  printf '%s' "$1" | tr '\001-\037' ' ' | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
 trim_jsonl() {

@@ -1,6 +1,8 @@
 package com.rogueassassin.bsh
 
 import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 object RootBridge {
     private val allowedRoots = listOf(
@@ -28,9 +30,14 @@ object RootBridge {
     fun generateDiagnostics(): Result<String> = runCatching {
         val script = "/data/adb/modules/btstabilityhelper/scripts/diagnostics.sh"
         if (!exists(script)) throw IOException("BSH diagnostics script is unavailable")
-        runRoot("MODDIR=/data/adb/modules/btstabilityhelper sh " + quote(script) + " >/dev/null 2>&1; cat /data/adb/bsh-state/last-diagnostic-bundle")
+        runRoot("MODDIR=/data/adb/modules/btstabilityhelper sh " + quote(script) + " >/dev/null 2>&1; cat /data/adb/bsh-state/last-diagnostic-bundle", 180)
             .trim()
     }
+
+    // Fixed command, no caller input: is the watchdog process from the lock file alive?
+    fun serviceRunning(): Boolean = runCatching {
+        runRoot("pid=$(cat /data/adb/bsh-service.lock/pid 2>/dev/null); [ -n \"\$pid\" ] && kill -0 \"\$pid\" 2>/dev/null && echo yes || echo no").trim() == "yes"
+    }.getOrDefault(false)
 
     fun rootAvailable(): Boolean = runCatching { runRoot("id").contains("uid=0") }.getOrDefault(false)
 
@@ -39,13 +46,26 @@ object RootBridge {
             .trim().ifBlank { "Root" }
     }.getOrDefault("Unknown")
 
-    private fun allowed(path: String) = allowedRoots.any { path == it || path.startsWith(it + "/") }
+    private fun allowed(path: String) =
+        !path.split('/').contains("..") && allowedRoots.any { path == it || path.startsWith(it + "/") }
 
-    private fun runRoot(command: String): String {
-        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        val code = process.waitFor()
-        if (code != 0) throw IOException(output.trim().ifBlank { "Root command failed (" + code + ")" })
+    // stderr is kept apart so su or shell warnings never corrupt JSON output, and
+    // a hung su prompt or command cannot leave the app loading forever.
+    private fun runRoot(command: String, timeoutSeconds: Long = 30): String {
+        val process = ProcessBuilder("su", "-c", command).start()
+        var output = ""
+        var errors = ""
+        val readers = listOf(
+            thread { output = runCatching { process.inputStream.bufferedReader().use { it.readText() } }.getOrDefault("") },
+            thread { errors = runCatching { process.errorStream.bufferedReader().use { it.readText() } }.getOrDefault("") }
+        )
+        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            throw IOException("Root command timed out after " + timeoutSeconds + "s")
+        }
+        readers.forEach { it.join(2000) }
+        val code = process.exitValue()
+        if (code != 0) throw IOException(errors.trim().ifBlank { output.trim() }.ifBlank { "Root command failed (" + code + ")" })
         return output
     }
 

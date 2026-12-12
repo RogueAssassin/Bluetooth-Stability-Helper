@@ -5,10 +5,10 @@ MODDIR=${MODDIR:-${0%/*}/..}
 . "$MODDIR/scripts/telemetry.sh"
 . "$MODDIR/scripts/manager_api.sh"
 telemetry_init
-manager_api_init
-manager_api_write_status
 apply_device_profile
 load_user_config "$LOCAL_USER_CONFIG"
+manager_api_init
+manager_api_write_status
 OUT="$EXPORT_DIR/status.txt"
 mkdir -p "$EXPORT_DIR" "$LOG_DIR" "$CONFIG_DIR" "$STATE_DIR"
 {
@@ -108,7 +108,7 @@ done
 printf '{"schema":1,"module_version":"%s","created":"%s","privacy":"sanitized-support-bundle"}\n' "$(module_version)" "$(date '+%F %T')" > "$BUNDLE_DIR/manifest.json"
 for item in "$BUNDLE_DIR"/*; do
   [ -f "$item" ] || continue
-  sed -i -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/[REDACTED-MAC]/g; s/(android_id|serial|ssid|bssid)[=: ][^ ,"]+/\\1=[REDACTED]/Ig' "$item" 2>/dev/null || true
+  sanitize_report_file "$item"
 done
 if command -v zip >/dev/null 2>&1; then
   (cd "$BUNDLE_DIR" && zip -qr "$BUNDLE_ZIP" .) 2>/dev/null && rm -rf "$BUNDLE_DIR"
