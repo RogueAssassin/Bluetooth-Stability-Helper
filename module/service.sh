@@ -106,7 +106,7 @@ cap_runtime_files() {
   trim_jsonl "$EVENT_HISTORY_FILE" "${EVENT_HISTORY_MAX_LINES:-500}"
   [ -f "$CONFIG_DIR/metrics/bluetooth-health.json" ] && {
     size_kb=$(du -k "$CONFIG_DIR/metrics/bluetooth-health.json" 2>/dev/null | awk '{print $1}')
-    [ -n "$size_kb" ] && [ "$size_kb" -gt "${METRICS_MAX_KB:-512}" ] && : > "$CONFIG_DIR/metrics/bluetooth-health.json"
+    [ -n "$size_kb" ] && [ "$size_kb" -gt "${METRICS_MAX_KB:-512}" ] && true > "$CONFIG_DIR/metrics/bluetooth-health.json"
   }
 }
 # Evidence gathered before this service start is stale. Recovery history,
@@ -599,6 +599,7 @@ if [ "${MANAGER_API_ENABLED:-1}" = 1 ]; then
   manager_api_write_status
 fi
 wait_until_boot_complete
+wait_until_storage_ready
 remove_legacy_shared_state
 ensure_files
 cleanup_boot_logs

@@ -10,7 +10,7 @@ TELEMETRY_SCHEMA_VERSION=1
 
 telemetry_init() {
   mkdir -p "$TELEMETRY_DIR" "$(dirname "$RECOVERY_STATE_FILE")" 2>/dev/null
-  [ -f "$EVENT_HISTORY_FILE" ] || : > "$EVENT_HISTORY_FILE"
+  [ -f "$EVENT_HISTORY_FILE" ] || true > "$EVENT_HISTORY_FILE" 2>/dev/null
   [ -f "$RECOVERY_STATE_FILE" ] || echo "HEALTHY" > "$RECOVERY_STATE_FILE"
 }
 
