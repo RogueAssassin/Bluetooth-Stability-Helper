@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.12.4
+- Fixed: two routine log lines counted as Bluetooth stalls and led to an attempted restart. Android downgrading a long-running scan (`regularScanTimeout`) and app-optimisation commands that list `bluetooth.jar` and `crashrecovery.jar` no longer match. The first of these was introduced in 1.12.3.
+
 ## v1.12.3
 - Fixed: other scanners could be counted as a Bluetooth stall. Android's media scanner logging "Failed to visit /system/media" at boot matched, leaving recovery one match from restarting Bluetooth. Scan failures now count only when they come from a Bluetooth or BLE scanner.
 
