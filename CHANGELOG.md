@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.12.6
+- The event history now keeps the log line behind each stall or connectivity match, so a false match can still be identified after a reboot. Hardware addresses, `name` fields, e-mail addresses and coordinates are removed and the line is cut to 200 characters.
+
 ## v1.12.5
 - Fixed: the automatic Bluetooth restart could not work under Magisk. Module scripts run in BusyBox's shell, where `svc` is BusyBox's own service tool, so the disable command failed every time. Android's `svc` is now called by its full path. Confirmed faults now really do switch Bluetooth off and on, within the existing cooldown and hourly limit.
 

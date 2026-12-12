@@ -171,6 +171,19 @@ fi
 TEST_LOG_LINE="$now.100 100 100 E BluetoothGatt: status=257 timeout"
 fresh_log_fault test-observer 'gatt.*(257|timeout)'
 
+# The matched line is kept in the event history, redacted and bounded. The
+# subshell keeps the stand-in from replacing the real record_event.
+(
+  record_event() { printf '%s\n' "$4" > "$tmp/event-message"; }
+  TEST_LOG_LINE="         $now.200  100  101 E BluetoothGatt: status=133 timeout AA:BB:CC:DD:EE:FF sam@example.com at -33.86880,151.20930 mName=Sam Buds"
+  fresh_log_fault test-observer 'gatt.*timeout'
+  grep -q '^Matched: E BluetoothGatt: status=133 timeout \[REDACTED-MAC\] ' "$tmp/event-message"
+  ! grep -Eq 'AA:BB|example\.com|33\.8688|151\.2093|Sam' "$tmp/event-message" || exit 1
+  TEST_LOG_LINE="$now.300 100 101 E BluetoothGatt: timeout $(printf '%0400d' 0)"
+  fresh_log_fault test-observer 'gatt.*timeout'
+  [ "$(wc -c < "$tmp/event-message")" -le 210 ]
+)
+
 # Logs are read by time, from the previous check and never further back than
 # the window. A bare line count would miss most of a busy phone's cycle.
 logcat() { printf '%s\n' "$*" > "$tmp/logcat-args"; }
