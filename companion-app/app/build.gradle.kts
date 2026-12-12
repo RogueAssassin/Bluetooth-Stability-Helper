@@ -19,8 +19,8 @@ android {
         applicationId = "com.rogueassassin.bsh"
         minSdk = 31
         targetSdk = 37
-        versionCode = 2201
-        versionName = "1.12.1"
+        versionCode = 2202
+        versionName = "1.12.2"
     }
 
     signingConfigs {
