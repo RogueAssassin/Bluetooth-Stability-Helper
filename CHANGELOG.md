@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.12.3
+- Fixed: other scanners could be counted as a Bluetooth stall. Android's media scanner logging "Failed to visit /system/media" at boot matched, leaving recovery one match from restarting Bluetooth. Scan failures now count only when they come from a Bluetooth or BLE scanner.
+
 ## v1.12.2
 - Fixed: log checks read a fixed number of lines, which on a busy phone covered only a few seconds of each 25-30 second cycle. They now read everything since the previous check, and diagnostic reports and snapshots cover the configured number of seconds. More real faults are seen, so automatic recovery can trigger more often; the existing cooldown and hourly limit still apply.
 

@@ -188,6 +188,17 @@ done
 unset -f since_arg
 logcat() { printf '%s\n' "$TEST_LOG_LINE"; }
 
+# Stall patterns must only count Bluetooth scanners.
+for observer in interaction-freeze scan-stall; do
+  pattern=$(grep -m1 "fresh_log_fault $observer " "$MODDIR/service.sh" | sed -E "s/^[^']*'//; s/'[^']*$//")
+  for line in 'BluetoothLeScanner: onScanFailed status=2' 'BtGatt.ScanManager: scan failed' 'BtScan.ScanController: scan stopped unexpectedly' 'bt_app: BLE scan failed' 'BluetoothAdapter: startLeScan failed'; do
+    printf '%s\n' "$line" | grep -qiE "$pattern" || { echo "$observer missed: $line" >&2; exit 1; }
+  done
+  for line in 'ModernMediaScanner: Failed to visit /system/media: java.nio.file.NoSuchFileException' 'WifiScanner: scan failed' 'Unable to complete file scan: failed' 'PackageManager: available scan failed'; do
+    if printf '%s\n' "$line" | grep -qiE "$pattern"; then echo "$observer wrongly matched: $line" >&2; exit 1; fi
+  done
+done
+
 cfg="$tmp/user-config.sh"
 printf '%s\n' 'WATCHDOG_INTERVAL=40' 'STALE_SESSION_ACTION=diagnose' 'WATCHDOG_INTERVAL=$(touch /data/local/tmp/bsh-injection)' 'UNKNOWN_SETTING=1' > "$cfg"
 load_user_config "$cfg"
