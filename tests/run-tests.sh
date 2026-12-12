@@ -201,6 +201,10 @@ for observer in interaction-freeze scan-stall; do
   done
 done
 
+# BusyBox has its own "svc", so Android's must be called by path.
+if grep -rnE '(^|[;&|!(]|then|do) *svc ' "$MODDIR" --include='*.sh'; then echo "bare svc call in module" >&2; exit 1; fi
+[ "$(grep -c '/system/bin/svc bluetooth' "$MODDIR/service.sh")" = 2 ]
+
 cfg="$tmp/user-config.sh"
 printf '%s\n' 'WATCHDOG_INTERVAL=40' 'STALE_SESSION_ACTION=diagnose' 'WATCHDOG_INTERVAL=$(touch /data/local/tmp/bsh-injection)' 'UNKNOWN_SETTING=1' > "$cfg"
 load_user_config "$cfg"

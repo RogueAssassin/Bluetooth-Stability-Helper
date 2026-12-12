@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.12.5
+- Fixed: the automatic Bluetooth restart could not work under Magisk. Module scripts run in BusyBox's shell, where `svc` is BusyBox's own service tool, so the disable command failed every time. Android's `svc` is now called by its full path. Confirmed faults now really do switch Bluetooth off and on, within the existing cooldown and hourly limit.
+
 ## v1.12.4
 - Fixed: two routine log lines counted as Bluetooth stalls and led to an attempted restart. Android downgrading a long-running scan (`regularScanTimeout`) and app-optimisation commands that list `bluetooth.jar` and `crashrecovery.jar` no longer match. The first of these was introduced in 1.12.3.
 
